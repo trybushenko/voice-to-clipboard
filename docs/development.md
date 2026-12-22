@@ -48,7 +48,6 @@ From the repository root:
 
 ```sh
 /usr/bin/python3 scripts/check_overlay.py
-python scripts/benchmark_worker.py
 python scripts/check_paste.py
 ```
 
@@ -58,10 +57,59 @@ It locates this checkout's `src/` itself because the system GTK Python may diffe
 from the application's virtualenv. The overlay subprocess intentionally launches
 its own absolute Python file with no package imports, preserving system GTK access.
 
-The benchmark requires the installed speech backend and cached model weights;
-it uses an isolated temporary worker with synthetic silence. It never records.
 `scripts/configure-dictation.py` updates the existing development GNOME bindings;
 its backups remain in the ignored repository `backups/` folder.
+
+## Worker benchmark
+
+Use a source installation with the [speech backend](setup/installation.md) for
+your device. Cache the selected weights first by running dictation with the same
+backend and model. The script sets `HF_HUB_OFFLINE=1` for its private worker. It
+does not open a microphone or write history or clipboard data. If loading fails,
+check the backend and model cache in the same Python environment.
+
+With no audio file, the default is one second of synthetic silence, the
+`large-v3-turbo` model and three warm runs. This checks readiness. Voice activity
+detection can skip silent input entirely, so the script omits the real-time factor
+for this case.
+
+```sh
+python scripts/benchmark_worker.py
+```
+
+For speech, use a local, non-sensitive 16 kHz mono 16-bit PCM WAV up to ten
+minutes long. If needed, convert a recording with FFmpeg. The following example
+uses a cached `tiny` model with CPU inference.
+
+```sh
+ffmpeg -i speech.m4a -ac 1 -ar 16000 -c:a pcm_s16le sample.wav
+python scripts/benchmark_worker.py --audio sample.wav --lang en --beam 5 --model tiny --backend faster-whisper --inference-device cpu --compute int8 --warm-runs 5
+```
+
+Each invocation prints JSON with one cold sample, individual warm samples and
+warm medians. The same audio and dictation decoder options are used throughout.
+MLX ignores beam size and faster-whisper VAD options. The report excludes audio,
+the clip path and transcript text. Check the model field for local paths before
+sharing a report.
+
+| Field | What is measured |
+| --- | --- |
+| `ready_s` | Cold starts immediately before process launch and includes connection, model loading and backend warm-up. Warm starts before a new client connects to the same worker with unchanged settings. |
+| `transcribe_s` | Time from submitting the clip until the client receives all segments, including local transport. Recording, file reading and clipboard delivery are excluded. |
+| `real_time_factor` | Transcription time divided by WAV duration. Below 1 means faster than playback. Check `segments` for empty results. |
+| `rss_mib` | Resident memory of the worker process. Install optional `psutil` in the same environment to enable this reading. |
+| `nvidia_vram_mib` | NVIDIA compute memory summed across devices for the worker PID when `nvidia-smi` reports it. |
+
+Memory readings are snapshots after each request, outside the timers. A missing
+reading is `null`. These values do not measure peak allocation or separate Metal
+memory on Apple Silicon. The worker exits before its temporary directory is
+removed, leaving the normal dictation worker alone.
+
+For comparisons, keep the same clip, language, beam, model, backend, device and
+compute settings. Record hardware, OS and backend versions alongside the JSON.
+Use explicit settings when possible because `auto` records a request. Repeat
+the whole command to collect independent process starts. OS disk caches may
+remain warm between runs.
 
 ## Release packaging check
 

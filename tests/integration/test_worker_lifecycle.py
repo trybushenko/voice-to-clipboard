@@ -1,5 +1,9 @@
 """Real subprocess reuse/crash recovery without model downloads or microphone."""
+from contextlib import redirect_stdout
+import io
+import json
 from pathlib import Path
+import runpy
 import signal
 import subprocess
 import sys
@@ -27,6 +31,26 @@ serve(Path(os.environ['DICTATE_RUNTIME']), idle=10, make_model=lambda *args: Mod
 
 
 class WorkerLifecycleTests(unittest.TestCase):
+    def test_benchmark_uses_one_real_worker_and_reaps_it(self):
+        script = Path(__file__).resolve().parents[2] / 'scripts' / 'benchmark_worker.py'
+        processes = []
+
+        def spawn(command, **options):
+            process = spawn_background([sys.executable, '-c', FIXTURE], **options)
+            processes.append(process)
+            return process
+
+        output = io.StringIO()
+        with patch('voice_to_clipboard.platform.processes.spawn_background', side_effect=spawn), \
+                redirect_stdout(output):
+            runpy.run_path(str(script))['main'](['--model', 'test', '--warm-runs', '2'])
+        self.assertEqual(len(processes), 1)
+        self.assertEqual(processes[0].poll(), 0)
+        report = json.loads(output.getvalue())
+        self.assertEqual(report['input'], 'synthetic_silence')
+        self.assertEqual([row['segments'] for row in report['samples']], [1, 1, 1])
+        self.assertTrue(all(row['real_time_factor'] is None for row in report['samples']))
+
     def test_twenty_sessions_sigint_tail_and_crash_recovery(self):
         processes = []
         def spawn(command, **options):

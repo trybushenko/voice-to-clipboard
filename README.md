@@ -64,6 +64,41 @@ the system language. See [profile setup and testing](docs/setup/language-profile
 See [usage and private local storage](docs/usage.md) for CLI options, history,
 model settings and platform limitations.
 
+## How a recording reaches the clipboard
+
+```mermaid
+flowchart TD
+    A["Shortcut or CLI"] --> B["Microphone and speech gate"]
+    B -->|"Pause or stop"| C["Transcription queue"]
+    C -->|"Local IPC"| D["Persistent worker"]
+    D --> E["faster-whisper on CPU or CUDA"]
+    D --> F["MLX on Apple Silicon"]
+    E --> G["Join transcript segments"]
+    F --> G
+    G --> H["Local history"]
+    G -->|"Complete transcript"| I["Clipboard and optional paste"]
+```
+
+The worker keeps the model loaded when the recording client disconnects.
+A new recording can reuse it until the idle timeout or a change in model
+configuration. The `--one-shot` option loads the model in the recording process.
+
+### Try it without a microphone
+
+From a source checkout with Python 3.10+ in a virtual environment, run the
+synthetic speech gate demo and a worker lifecycle test with a fake model.
+
+```sh
+python -m pip install -e .
+python tests/unit/test_gate.py
+python -m unittest discover -s tests/integration -p test_worker_lifecycle.py -v
+```
+
+The demo prints pause and stop decisions. The tests exercise local IPC,
+model reuse, crash recovery and cleanup without downloading weights or changing
+the clipboard. To measure a cached model on your hardware, see the
+[worker benchmark](docs/development.md#worker-benchmark).
+
 ## Development
 
 Core code is in `src/voice_to_clipboard/`, tests in `tests/`, and developer helpers
