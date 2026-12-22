@@ -1,5 +1,5 @@
 """Offline checks for the benchmark, including its failure paths."""
-from contextlib import redirect_stdout
+from contextlib import redirect_stderr, redirect_stdout
 import importlib.util
 import io
 import json
@@ -44,6 +44,17 @@ class BenchmarkTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 bench.read_audio(self.clip)
         np.testing.assert_array_equal(bench.read_audio(None), np.zeros(16000))
+
+    def test_bad_wav_chunk_is_a_cli_input_error(self):
+        # A metadata chunk that extends beyond the declared RIFF size.
+        self.clip.write_bytes(b'RIFF\x0c\x00\x00\x00WAVEJUNK\x10\x00\x00\x00')
+        errors = io.StringIO()
+        with patch.object(bench, 'spawn_background') as spawn, redirect_stderr(errors):
+            with self.assertRaises(SystemExit) as failure:
+                bench.main(['--audio', str(self.clip)])
+        self.assertEqual(failure.exception.code, 2)
+        self.assertIn('Invalid WAV', errors.getvalue())
+        spawn.assert_not_called()
 
     def test_cold_then_two_reconnections_with_same_worker(self):
         self.write_wav([1] * 8000)

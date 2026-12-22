@@ -150,9 +150,13 @@ def main(argv=None):
         parser.error('--warm-runs and --beam must be positive')
     try:
         validate(args.lang, args.model)
+    except ValueError as exc:
+        parser.error(str(exc))
+    try:
         audio = read_audio(args.audio)
-    except (OSError, ValueError, EOFError, wave.Error) as exc:
-        parser.error(f'Invalid model or input audio ({exc})')
+    except (OSError, ValueError, EOFError, RuntimeError, wave.Error) as exc:
+        # wave can raise a message-less RuntimeError when skipping a broken chunk.
+        parser.error(f"Invalid WAV input ({str(exc) or 'malformed or truncated file'})")
     try:
         result = benchmark(args, audio)
     except (OSError, RuntimeError, EOFError) as exc:
