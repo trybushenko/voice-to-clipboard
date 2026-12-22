@@ -12,6 +12,21 @@ INITIAL_PROMPT = os.environ.get(
     "computer vision, pipeline, benchmark, latency, throughput, checkpoint.",
 )
 
+
+def transcription_options(language, beam):
+    """Decoder settings shared by live dictation and the worker benchmark."""
+    return dict(
+        language=language,
+        beam_size=beam,
+        vad_filter=True,                    # виріже паузи перед декодером
+        vad_parameters={"min_silence_duration_ms": 500},
+        condition_on_previous_text=False,   # інакше зациклюється на повторах
+        initial_prompt=(INITIAL_PROMPT if language == "uk" else
+                        "Technical vocabulary: Python, FastAPI, Docker, API, GitHub, latency, inference."),
+        temperature=0.0,
+    )
+
+
 class Transcriber(threading.Thread):
     """Один потік, одна модель: faster-whisper не для паралельних викликів."""
 
@@ -34,14 +49,7 @@ class Transcriber(threading.Thread):
     def _transcribe(self, audio):
         segments, _ = self.holder["model"].transcribe(
             audio,
-            language=self.args.lang,
-            beam_size=self.args.beam,
-            vad_filter=True,                    # виріже паузи перед декодером
-            vad_parameters={"min_silence_duration_ms": 500},
-            condition_on_previous_text=False,   # інакше зациклюється на повторах
-            initial_prompt=(INITIAL_PROMPT if self.args.lang == "uk" else
-                            "Technical vocabulary: Python, FastAPI, Docker, API, GitHub, latency, inference."),
-            temperature=0.0,
+            **transcription_options(self.args.lang, self.args.beam),
         )
         return " ".join(s.text.strip() for s in segments).strip()
 

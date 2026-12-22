@@ -12,7 +12,9 @@ from .transport import connect
 from .protocol import receive, send
 
 class RemoteModel:
-    def __init__(self, name, compute, runtime=RUNTIME, backend="auto", device="auto"):
+    def __init__(self, name, compute, runtime=RUNTIME, backend="auto", device="auto", *, worker=None):
+        # A caller-owned process must never be silently replaced on reconnect.
+        self.worker = worker
         self.runtime = runtime
         self.name, self.compute = name, compute
         self.backend, self.device = backend, device
@@ -22,7 +24,7 @@ class RemoteModel:
     def connect(self):
         self.close()
         self.runtime.mkdir(parents=True, exist_ok=True, mode=0o700)
-        launched = False
+        launched = self.worker is not None
         deadline = time.monotonic() + 15
         delay = .025
         path = self.runtime / 'worker.sock'
@@ -32,6 +34,8 @@ class RemoteModel:
                 self.sock.settimeout(900)
                 break
             except (FileNotFoundError, ConnectionRefusedError, PermissionError, TimeoutError) as exc:
+                if self.worker is not None and self.worker.poll() is not None:
+                    raise RuntimeError('The supplied model worker exited before connecting') from exc
                 if not launched and not isinstance(exc, PermissionError):
                     spawn_background(module_command('voice_to_clipboard.worker.service'),
                                      env={**os.environ, 'DICTATE_RUNTIME': str(self.runtime)},
@@ -73,9 +77,9 @@ class RemoteModel:
             self.sock = None
 
 
-def control(operation):
+def control(operation, runtime=RUNTIME):
     try:
-        sock = connect(RUNTIME / 'worker.sock', timeout=2)
+        sock = connect(runtime / 'worker.sock', timeout=2)
     except (FileNotFoundError, ConnectionRefusedError):
         return {'loaded': False, 'running': False}
     with sock:
